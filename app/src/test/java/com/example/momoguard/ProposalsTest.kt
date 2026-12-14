@@ -108,7 +108,7 @@ class ProposalsTest {
                 "com.mtn.momo.MainActivity"
             )
         )
-        // SIM Toolkit (MoMo cash-out push pop-up) must classify as DecisionStage.Ussd.
+        // SIM Toolkit (MoMo cash-out push pop-up) & mid-call USSD AlertDialog must classify as DecisionStage.Ussd.
         assertEquals(
             DecisionPointMonitor.DecisionStage.Ussd,
             DecisionPointMonitor.classifyDecisionTarget(
@@ -116,11 +116,27 @@ class ProposalsTest {
                 "com.android.stk.StkInputActivity"
             )
         )
-        // Mid-call Keypad tap inside Google Phone InCallActivity must trigger, while Mute must NOT.
-        assertTrue(DecisionPointMonitor.isInCallKeypadClick("com.google.android.dialer", "Keypad"))
-        assertTrue(DecisionPointMonitor.isInCallKeypadClick("com.samsung.android.incallui", "Dialpad"))
-        assertFalse(DecisionPointMonitor.isInCallKeypadClick("com.google.android.dialer", "Mute"))
-        assertFalse(DecisionPointMonitor.isInCallKeypadClick("com.android.chrome", "Keypad"))
+        assertEquals(
+            DecisionPointMonitor.DecisionStage.Ussd,
+            DecisionPointMonitor.classifyDecisionTarget(
+                "com.android.phone",
+                "android.app.AlertDialog"
+            )
+        )
+        assertEquals(
+            DecisionPointMonitor.DecisionStage.Ussd,
+            DecisionPointMonitor.classifyDecisionTarget(
+                "com.android.stk2",
+                "com.android.stk.StkDialogActivity"
+            )
+        )
+        // Transient in-call popup menus inside Google Phone must NOT false-fire as reopening the Dialer.
+        assertNull(
+            DecisionPointMonitor.classifyDecisionTarget(
+                "com.google.android.dialer",
+                "android.widget.PopupWindow"
+            )
+        )
     }
 
     // --- Proposal 3: Clean Text + Name the Local Scam Type ---
@@ -221,7 +237,12 @@ class ProposalsTest {
 
         val crossNet = OneTapCallbackHelper.resolveTarget(InCallGuardSidebar.Claim.Telecel, simOperatorName = "MTN-GH")
         assertNotNull(crossNet)
+        assertEquals("0505555111", crossNet?.dialNumber)
         assertTrue(crossNet!!.subtitleEn.contains("your own network"))
+
+        val unknownSim = OneTapCallbackHelper.resolveTarget(InCallGuardSidebar.Claim.Mtn, simOperatorName = "T-Mobile")
+        assertNotNull(unknownSim)
+        assertEquals("100", unknownSim?.dialNumber)
 
         val bank = OneTapCallbackHelper.resolveTarget(InCallGuardSidebar.Claim.Bank)
         assertNotNull(bank)

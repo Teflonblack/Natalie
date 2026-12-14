@@ -31,7 +31,6 @@ class DecisionPointMonitor(
     private val onWindowExpired: () -> Unit
 ) {
     enum class DecisionStage {
-        InCallKeypad,
         Dialer,
         Ussd,
         MoMoApp
@@ -84,7 +83,7 @@ class DecisionPointMonitor(
             onWindowExpired()
             return
         }
-        // Only apply the brief post-call settle delay to generic Dialer resumes (never block USSD/MoMo/Keypad).
+        // Only apply the brief post-call settle delay to generic Dialer resumes (never block USSD/MoMo).
         if (!inLiveCall && stage == DecisionStage.Dialer && now < windowStartMs) {
             return
         }
@@ -99,14 +98,18 @@ class DecisionPointMonitor(
 
     /** Starts monitoring while on an unknown/risky call (no expiry until the call ends). */
     fun startForActiveRiskyCall() {
-        if (!GuardPreferences.isDecisionPointEnabled(appContext) || !hasAnyMonitorPermission(appContext)) {
+        val enabled = GuardPreferences.isDecisionPointEnabled(appContext)
+        val usage = hasUsageStatsAccess(appContext)
+        val a11y = GuardDecisionAccessibilityService.isEnabled(appContext)
+        if (!enabled || (!usage && !a11y)) {
+            Log.d(TAG, "Decision-Point NOT armed: enabled=$enabled usageAccess=$usage accessibility=$a11y")
             return
         }
         inLiveCall = true
         triggeredStages.clear()
         windowStartMs = System.currentTimeMillis()
         expiresAtMs = Long.MAX_VALUE
-        Log.d(TAG, "Decision-Point armed for active unknown/risky call")
+        Log.d(TAG, "Decision-Point armed for active unknown/risky call (usageAccess=$usage, accessibility=$a11y)")
         if (!active) {
             active = true
             handler.removeCallbacks(pollRunnable)
@@ -157,12 +160,12 @@ class DecisionPointMonitor(
     companion object {
         private const val TAG = "MoMoGuard"
         val POST_CALL_WINDOW_MS: Long = TimeUnit.MINUTES.toMillis(5)
-        private const val POST_CALL_SETTLE_MS = 1_000L
+        private const val POST_CALL_SETTLE_MS = 1_500L
         private const val POLL_INTERVAL_MS = 1_000L
         private const val LOOKBACK_MS = 8_000L
 
         private val dialerPackages = setOf(
-            // Stock / OEM Dialers (keypad where victims dial *170# / *110#; InCall screens are excluded)
+            // Stock / OEM Phone apps (where victims reopen the dialer to enter *170# / *110#)
             "com.google.android.dialer",
             "com.android.dialer",
             "com.samsung.android.dialer",
@@ -176,12 +179,17 @@ class DecisionPointMonitor(
             "com.mtn.momoconsumer",
             "com.my.mtn",
             "com.mtn.gh.mymtn",
+            "com.mtn.ghana",
+            "com.mtn.mymtn",
             "com.vodafone.cash",
             "com.telecel.play",
             "com.telecel.cash",
             "com.airteltigo.money",
+            "com.at.money",
             "com.hubtel.app",
-            "com.zeepay.mobile"
+            "com.zeepay.mobile",
+            "com.expresspaygh.app",
+            "com.slydepay.app"
         )
 
         private val momoKeywords = listOf(
@@ -191,13 +199,25 @@ class DecisionPointMonitor(
             "vodafonecash",
             "airteltigo",
             "atmoney",
-            "mobilemoney"
+            "mobilemoney",
+            "zeepay",
+            "hubtel",
+            "expresspay"
         )
 
         private val inCallClassKeywords = listOf(
             "incall",
             "answeractivity",
-            "callactivity"
+            "callactivity",
+            "manageconference"
+        )
+
+        private val transientWidgetKeywords = listOf(
+            "popupwindow",
+            "framelayout",
+            "linearlayout",
+            "toast",
+            "bottomsheetdialog"
         )
 
         private val ussdClassKeywords = listOf(
@@ -205,24 +225,32 @@ class DecisionPointMonitor(
             "ussd",
             "stkdialog",
             "stkinput",
-            "stkmenu"
+            "stkmenu",
+            "classzero",
+            "flashsms",
+            "flashmessage"
         )
 
-        private val keypadClickKeywords = listOf(
-            "keypad",
-            "dialpad",
-            "dial pad",
-            "dtmf",
-            "number pad"
+        private val phonePopupClassKeywords = listOf(
+            "dialog",
+            "alert",
+            "mmi",
+            "ussd",
+            "stk",
+            "flash",
+            "classzero"
         )
 
         /**
-         * Pure activity-aware classifier:
-         *  - Returns `null` on live in-call screens (`InCallActivity`, `com.samsung.android.incallui`).
-         *  - Returns [DecisionStage.Ussd] when Android's `*170#` USSD dialog (`MMIDialogActivity`)
-         *    or SIM Toolkit (`com.android.stk`) cash-out push prompt opens.
-         *  - Returns [DecisionStage.MoMoApp] for Ghanaian Mobile Money apps.
-         *  - Returns [DecisionStage.Dialer] when the user opens a Dialer keypad to dial `*170#`.
+         * Pure activity-aware classifier for the 3 real Ghanaian MoMo decision points:
+         *  - Stays silent (`null`) on the live call screen (`InCallActivity`, `incallui`, and its
+         *    in-call DTMF keypad/menus).
+         *  - Returns [DecisionStage.Ussd] when a USSD / SIM Toolkit / Flash-SMS popup appears
+         *    during or after a call (`com.android.phone` dialog/MMI, `com.android.stk`/`stk2`,
+         *    `ClassZeroActivity`).
+         *  - Returns [DecisionStage.MoMoApp] when the user opens a Ghanaian Mobile Money app.
+         *  - Returns [DecisionStage.Dialer] when the user reopens the Phone/Dialer app to enter
+         *    a USSD code like `*170#`.
          */
         fun classifyDecisionTarget(packageName: String, className: String? = null): DecisionStage? {
             val pkg = packageName.trim().lowercase(Locale.US)
@@ -231,32 +259,27 @@ class DecisionPointMonitor(
             if (pkg.contains("incallui")) return null
             if (cls.isNotEmpty() && inCallClassKeywords.any { cls.contains(it) }) return null
 
-            if (pkg == "com.android.stk" || (cls.isNotEmpty() && ussdClassKeywords.any { cls.contains(it) })) {
+            // 1) Mid-call or post-call USSD / SIM Toolkit / Flash-SMS popup.
+            if (pkg == "com.android.stk" ||
+                pkg == "com.android.stk2" ||
+                pkg.contains("stkselection") ||
+                (cls.isNotEmpty() && ussdClassKeywords.any { cls.contains(it) }) ||
+                (pkg == "com.android.phone" && (cls.isEmpty() || phonePopupClassKeywords.any { cls.contains(it) }))
+            ) {
                 return DecisionStage.Ussd
             }
+
+            // 2) Opening a Ghanaian Mobile Money app.
             if (pkg in momoPackages || momoKeywords.any { pkg.contains(it) }) {
                 return DecisionStage.MoMoApp
             }
+
+            // 3) Reopening the Phone / Dialer app (e.g. to dial *170#), ignoring transient in-call widgets.
             if (pkg in dialerPackages || pkg.contains("dialer")) {
+                if (cls.isNotEmpty() && transientWidgetKeywords.any { cls.contains(it) }) return null
                 return DecisionStage.Dialer
             }
             return null
-        }
-
-        /**
-         * Pure click classifier used by [GuardDecisionAccessibilityService]:
-         * detects tapping "Keypad" / "Dialpad" inside an active unknown call screen.
-         */
-        fun isInCallKeypadClick(packageName: String?, labelText: String?): Boolean {
-            val pkg = packageName?.trim()?.lowercase(Locale.US).orEmpty()
-            val label = labelText?.trim()?.lowercase(Locale.US).orEmpty()
-            if (pkg.isEmpty() || label.isEmpty() || pkg == "com.example.momoguard") return false
-            val isCallOrDialerPkg = pkg in dialerPackages ||
-                pkg.contains("dialer") ||
-                pkg.contains("incallui") ||
-                pkg == "com.android.phone"
-            if (!isCallOrDialerPkg) return false
-            return keypadClickKeywords.any { label.contains(it) }
         }
 
         /** Pure package classifier retained for convenience & unit tests. */

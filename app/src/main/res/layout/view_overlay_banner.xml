@@ -3,7 +3,7 @@
   Floating scam alert card hovering over the default Phone or SMS app.
   Proposal 1 + 3: keeps one constant MoMoGuard shield identity, varies the Danger status icon
   by ScamType (Stop hand / Phone off / Warning triangle), replaces % scores with the local scam
-  type name, and offers a 1-tap Twi audio alert on Danger.
+  type name, and offers both an inline English/Twi toggle and 1-tap Twi audio alert on Danger.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -27,7 +27,7 @@
         android:paddingEnd="20dp"
         android:paddingBottom="16dp">
 
-        <!-- Top row: threat-specific badge + constant MoMoGuard shield + local scam type + caller -->
+        <!-- Top row: threat-specific badge + constant MoMoGuard shield + local scam type + Twi toggle -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -76,12 +76,28 @@
                 android:id="@+id/tvOverlayBannerSource"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/guard_text_muted"
                 android:textDirection="ltr"
                 android:textSize="12sp"
                 tools:text="+233 24 000 0000" />
+
+            <TextView
+                android:id="@+id/btnOverlayBannerLang"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_pill_neutral"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="@string/sidebar_lang_twi"
+                android:textColor="@color/guard_text"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:visibility="visible" />
         </LinearLayout>
 
         <!-- Headline & calm 1-sentence reason -->

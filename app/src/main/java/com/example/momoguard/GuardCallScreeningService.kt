@@ -38,7 +38,7 @@ class GuardCallScreeningService : CallScreeningService() {
                 when {
                     // Proposal 1: Safe / saved contact stays completely invisible by default.
                     tier == WarningFatiguePolicy.CallUiTier.Invisible -> {
-                        GuardOverlayService.noteSavedContactCallStarted()
+                        GuardOverlayService.noteSavedContactCallStarted(applicationContext)
                     }
                     // High-confidence Danger: interrupting alert varied by local scam type.
                     tier == WarningFatiguePolicy.CallUiTier.InterruptingAlert && pattern != null -> {

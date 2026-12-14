@@ -42,14 +42,15 @@ import kotlin.math.abs
  *  - Proposal 1 (Fight Warning Fatigue): Saved contacts stay invisible by default; Unknown/Watch
  *    shows only a quiet right-edge handle; High-confidence Danger shows an interrupting top banner
  *    with a threat-specific icon ([ScamType.dangerIconRes]) alongside the constant MoMoGuard shield.
- *  - Proposal 2 (Act at the Decision Point, opt-in): When enabled with Usage Access, monitors ONLY
- *    during an unknown/risky call and for up to 5 minutes after it ends; if the user opens the
- *    Dialer (*170#) or a MoMo app, surfaces the one-rule RAIL-teal Decision-Point card once.
+ *  - Proposal 2 (Act at the Decision Point, opt-in): When enabled with Accessibility or Usage Access,
+ *    monitors ONLY during an unknown/risky call and for up to 5 minutes after it ends; if the user
+ *    reopens the Phone app for USSD (*170#), opens a MoMo app, or receives a USSD/STK popup,
+ *    surfaces the one-rule RAIL-teal Decision-Point card once.
  *  - Proposal 3 (Name the Local Scam Type + Twi Audio): Replaces raw "%" scores with local scam
  *    names (PIN or OTP request, Fake Reversal, Fake Prize, Family Emergency, SIM Block Threat)
- *    and provides a 1-tap Twi audio alert button on Danger banners and Decision-Point cards.
- *  - Proposal 4 (One-Tap Callback): Ends the live call (when permitted) and dials 100 or opens
- *    a pre-filled dialer fallback from both the sidebar and the Decision-Point card.
+ *    with inline English/Twi toggling and a 1-tap Twi audio alert on Danger banners & Decision-Point cards.
+ *  - Proposal 4 (One-Tap Callback): Ends the live call (when permitted) and dials 100 (or the
+ *    provider's cross-network helpline) from both the sidebar and the Decision-Point card.
  */
 class GuardOverlayService : Service() {
 
@@ -114,6 +115,25 @@ class GuardOverlayService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_SAVED_CONTACT_SILENT -> {
+                // Proposal 1: Saved contact confirmed — tear down any premature handle/monitor
+                // so the call stays 100% invisible.
+                decisionPointMonitor.stop()
+                isDecisionPointWindowActive = false
+                callSessionActive = false
+                callWasRiskyOrUnknown = false
+                isCallActive = false
+                hasWaitingCall = false
+                isSilentSavedContactCall = true
+                removeHandle()
+                removeSidebarHost()
+                if (!bannerIsCallWaiting) {
+                    removeBanner()
+                }
+                stopIfNothingActive()
+                return START_NOT_STICKY
+            }
+
             ACTION_END_CALL -> {
                 val shouldKeepPostCallWindow = callWasRiskyOrUnknown &&
                     GuardPreferences.isDecisionPointEnabled(applicationContext) &&
@@ -125,7 +145,7 @@ class GuardOverlayService : Service() {
 
                 if (shouldKeepPostCallWindow) {
                     // Proposal 2: keep invisible 5-min post-call monitor active (zero UI on screen)
-                    // so opening the Dialer (*170#), USSD/STK, or MoMo app right after hanging up still fires.
+                    // so reopening the Phone app (*170#), USSD/STK, or MoMo app right after hanging up still fires.
                     decisionPointMonitor.startPostCallWindow()
                     isDecisionPointWindowActive = decisionPointMonitor.isActive()
                 } else {
@@ -142,6 +162,9 @@ class GuardOverlayService : Service() {
                     DecisionPointMonitor.DecisionStage.valueOf(stageName)
                 }.getOrNull()
                 if (stage != null) {
+                    if (!decisionPointMonitor.isActive() && callSessionActive && callWasRiskyOrUnknown) {
+                        decisionPointMonitor.startForActiveRiskyCall()
+                    }
                     decisionPointMonitor.reportExternalDecisionPoint(stage)
                     isDecisionPointWindowActive = decisionPointMonitor.isActive()
                 }
@@ -468,6 +491,7 @@ class GuardOverlayService : Service() {
         val iconView = view.findViewById<ImageView>(R.id.ivOverlayBannerIcon)
         val tvLabel = view.findViewById<TextView>(R.id.tvOverlayBannerLabel)
         val tvSource = view.findViewById<TextView>(R.id.tvOverlayBannerSource)
+        val btnToggleLang = view.findViewById<TextView>(R.id.btnOverlayBannerLang)
         val tvTitle = view.findViewById<TextView>(R.id.tvOverlayBannerTitle)
         val tvBody = view.findViewById<TextView>(R.id.tvOverlayBannerBody)
         val btnListenTwi = view.findViewById<MaterialButton>(R.id.btnOverlayListenTwi)
@@ -496,24 +520,44 @@ class GuardOverlayService : Service() {
         ViewCompat.setBackgroundTintList(badgeCircle, ColorStateList.valueOf(accent))
         iconView.setImageResource(iconRes)
 
-        // Proposal 3: show named local scam type instead of raw "%" score.
-        val typeName = scamType.label(twi = false)
         val baseLabel = if (isCallWaiting) {
             getString(R.string.overlay_banner_waiting_label)
         } else {
             "MoMoGuard"
         }
-        tvLabel.text = if (typeName.isNotBlank() && label != RiskLabel.Safe) {
-            "$baseLabel · $typeName"
-        } else {
-            baseLabel
-        }
         tvSource.text = sourceText
-        tvTitle.text = title
-        tvBody.text = body
 
-        // Proposal 3: 1-tap Twi audio warning on Danger banners.
+        // Proposal 3: show named local scam type instead of raw "%", with inline English/Twi toggle.
+        var showingTwi = false
+        fun renderBannerCopy() {
+            val typeName = scamType.label(twi = showingTwi)
+            tvLabel.text = if (typeName.isNotBlank() && label != RiskLabel.Safe) {
+                "$baseLabel · $typeName"
+            } else {
+                baseLabel
+            }
+            if (showingTwi && scamType != ScamType.None) {
+                tvTitle.text = scamType.headline(twi = true)
+                tvBody.text = scamType.rule(twi = true)
+            } else {
+                tvTitle.text = title
+                tvBody.text = body
+            }
+            btnToggleLang.text = if (showingTwi) {
+                getString(R.string.sidebar_lang_en)
+            } else {
+                getString(R.string.sidebar_lang_twi)
+            }
+        }
+        renderBannerCopy()
+
+        // Proposal 3: 1-tap Twi audio warning + English/Twi toggle on Danger banners.
         if (label == RiskLabel.Danger) {
+            btnToggleLang.visibility = View.VISIBLE
+            btnToggleLang.setOnClickListener {
+                showingTwi = !showingTwi
+                renderBannerCopy()
+            }
             btnListenTwi.visibility = View.VISIBLE
             twiAudioPlayer.setOnSpeakingChangedListener { isSpeaking ->
                 btnListenTwi.setText(
@@ -528,6 +572,7 @@ class GuardOverlayService : Service() {
                 }
             }
         } else {
+            btnToggleLang.visibility = View.GONE
             btnListenTwi.visibility = View.GONE
         }
 
@@ -589,8 +634,8 @@ class GuardOverlayService : Service() {
 
     /**
      * Proposal 2: Deep RAIL-teal one-rule Decision-Point card that opens automatically when the
-     * user switches to the Dialer (*170#), USSD dialog (MMIDialogActivity), or a MoMo app during
-     * or within 5 min after a risky call.
+     * user reopens the Phone app for USSD (*170#), opens a MoMo app, or receives a USSD/STK popup
+     * during or within 5 min after an unknown/risky call.
      */
     private fun showDecisionPointCard(
         scamType: ScamType,
@@ -620,11 +665,10 @@ class GuardOverlayService : Service() {
         renderRuleCopy()
 
         tvSubnote.text = when {
-            isPreview -> "Decision-Point preview · Triggered when opening the keypad, *170#/USSD, or a MoMo app during/after an unknown call."
-            stage == DecisionPointMonitor.DecisionStage.InCallKeypad -> "You opened the keypad during an unknown call."
-            stage == DecisionPointMonitor.DecisionStage.Ussd -> "A USSD / SIM Toolkit prompt (*170#) opened during or just after an unknown call."
+            isPreview -> "Decision-Point preview · Triggered when you reopen the Phone app for USSD (*170#), open a MoMo app, or get a USSD/STK popup during or after an unknown call."
+            stage == DecisionPointMonitor.DecisionStage.Ussd -> "A USSD / SIM Toolkit popup appeared during or just after an unknown call."
             stage == DecisionPointMonitor.DecisionStage.MoMoApp -> "You opened a Mobile Money app during or just after an unknown call."
-            stage == DecisionPointMonitor.DecisionStage.Dialer -> "You opened the Dialer keypad during or just after an unknown call."
+            stage == DecisionPointMonitor.DecisionStage.Dialer -> "You reopened the Phone app during or just after an unknown call."
             else -> getString(R.string.decision_point_subnote)
         }
 
@@ -648,6 +692,7 @@ class GuardOverlayService : Service() {
 
         btnCallOfficial.setOnClickListener {
             twiAudioPlayer.stop()
+            callWasRiskyOrUnknown = false
             decisionPointMonitor.stop()
             isDecisionPointWindowActive = false
             removeDecisionPointCard()
@@ -707,6 +752,9 @@ class GuardOverlayService : Service() {
             context = themedContext,
             root = wrapper,
             onHangUp = {
+                callWasRiskyOrUnknown = false
+                decisionPointMonitor.stop()
+                isDecisionPointWindowActive = false
                 val ended = OneTapCallbackHelper.hangUpAndDial(applicationContext, "")
                 if (!ended) {
                     Toast.makeText(applicationContext, R.string.overlay_hangup_hint, Toast.LENGTH_LONG).show()
@@ -733,6 +781,9 @@ class GuardOverlayService : Service() {
                 }
             },
             onOneTapCallback = { target ->
+                callWasRiskyOrUnknown = false
+                decisionPointMonitor.stop()
+                isDecisionPointWindowActive = false
                 OneTapCallbackHelper.hangUpAndDial(applicationContext, target.dialNumber)
             }
         )
@@ -933,6 +984,7 @@ class GuardOverlayService : Service() {
         const val ACTION_SHOW_SMS_ALERT = "com.example.momoguard.overlay.SMS_ALERT"
         const val ACTION_SHOW_DECISION_POINT = "com.example.momoguard.overlay.DECISION_POINT"
         const val ACTION_DECISION_POINT_STAGE = "com.example.momoguard.overlay.DECISION_POINT_STAGE"
+        const val ACTION_SAVED_CONTACT_SILENT = "com.example.momoguard.overlay.SAVED_CONTACT_SILENT"
         const val ACTION_END_CALL = "com.example.momoguard.overlay.END_CALL"
         const val ACTION_STOP = "com.example.momoguard.overlay.STOP"
 
@@ -972,8 +1024,14 @@ class GuardOverlayService : Service() {
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        fun noteSavedContactCallStarted() {
+        fun noteSavedContactCallStarted(context: Context? = null) {
             isSilentSavedContactCall = true
+            if (context != null && isCallActive) {
+                val intent = Intent(context, GuardOverlayService::class.java).apply {
+                    action = ACTION_SAVED_CONTACT_SILENT
+                }
+                runCatching { context.startService(intent) }
+            }
         }
 
         fun showCallAlert(

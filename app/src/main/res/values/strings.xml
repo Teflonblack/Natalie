@@ -97,13 +97,13 @@
     <string name="decision_point_header">The Guard opened to protect you</string>
     <string name="decision_point_rule_en">No real MTN or Telecel agent will ever ask for your PIN or tell you to approve a cash-out.</string>
     <string name="decision_point_rule_twi">MTN anaa Telecel adwumayɛni paa biara remmisa wo PIN na ɔrenka sɛ pene sika yi so da.</string>
-    <string name="decision_point_subnote">You opened the Dialer or a MoMo app during or just after an unknown call.</string>
+    <string name="decision_point_subnote">You reopened the Phone app, opened a MoMo app, or received a USSD popup during or just after an unknown call.</string>
     <string name="decision_point_dismiss">I understand</string>
     <string name="decision_point_call_100">Hang up &amp; call 100</string>
     <string name="callback_fallback_toast">End the current call, then tap Call to reach %1$s.</string>
     <string name="prototype_section_title">MoMoGuard 2.0 research prototypes</string>
     <string name="prototype_dp_title">Act at the Decision Point (opt-in)</string>
-    <string name="prototype_dp_desc">Off by default. When enabled with Usage Access, checks only during or up to 5 minutes after an unknown/risky call if you open the Dialer or a MoMo app. Zero app history is stored.</string>
+    <string name="prototype_dp_desc">Off by default. Active ONLY during an unknown/risky call (and 5 min after) to warn when you reopen the Phone app for USSD (*170#), open a MoMo app, or get a USSD/STK popup. Zero screen text or app history is read.</string>
     <string name="prototype_fatigue_title">Pilot A/B: Show Safe confirmation on saved contacts</string>
     <string name="prototype_fatigue_desc">Off by default (Proposal 1): Guard stays invisible on saved-contact calls to fight warning fatigue. Turn on only during pilot drills to compare reassurance.</string>
     <string name="prototype_dp_preview">Preview Decision-Point card</string>
@@ -114,5 +114,5 @@
     <string name="prototype_end_call_ready">One-Tap Hang-Up ready</string>
     <string name="prototype_end_call_needed">Dialer fallback active</string>
     <string name="accessibility_decision_point_label">MoMoGuard Decision-Point Shield (Research)</string>
-    <string name="accessibility_decision_point_desc">Optional research prototype: active ONLY during an unknown call (and 5 min after) to warn when you open the keypad, a *170# / USSD prompt, or a MoMo app. Never reads PINs, messages, or other apps.</string>
+    <string name="accessibility_decision_point_desc">Optional research prototype: active ONLY during an unknown call (and 5 min after) to warn when you reopen the Phone app for USSD (*170#), open a MoMo app, or receive a USSD/STK popup. Cannot read screen text, PINs, or other apps.</string>
 </resources>

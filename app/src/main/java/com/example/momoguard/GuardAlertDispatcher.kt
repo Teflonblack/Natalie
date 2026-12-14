@@ -108,6 +108,7 @@ object GuardAlertDispatcher {
     ) {
         ensureChannels(context)
         val scamType = pattern.scamType.takeIf { it != ScamType.None } ?: ScamType.GeneralScam
+        val isDanger = pattern.severity == RiskLabel.Danger
         val popupIntent = Intent(context, CallPopupActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("phone_number", number)
@@ -126,7 +127,7 @@ object GuardAlertDispatcher {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(context, callChannelId)
-            .setSmallIcon(R.drawable.ic_warning)
+            .setSmallIcon(if (isDanger) scamType.dangerIconRes else R.drawable.ic_warning)
             .setColor(ContextCompat.getColor(context, R.color.guard_danger))
             .setContentTitle(pattern.title)
             .setContentText(pattern.detail)
@@ -150,7 +151,7 @@ object GuardAlertDispatcher {
                 score = pattern.spamScore,
                 title = pattern.title,
                 detail = pattern.detail,
-                showBanner = pattern.severity == RiskLabel.Danger,
+                showBanner = isDanger,
                 scamType = scamType
             )
         } else {

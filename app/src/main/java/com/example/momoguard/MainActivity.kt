@@ -426,13 +426,13 @@ class MainActivity : AppCompatActivity() {
                                 label = RiskLabel.Watch,
                                 score = 45,
                                 title = "Unknown caller",
-                                detail = "Guard stays quiet until you open the keypad, a *170#/USSD prompt, or a MoMo app.",
+                                detail = "Guard stays quiet until you reopen the Phone app for USSD (*170#), open a MoMo app, or get a USSD/STK popup.",
                                 showBanner = false,
                                 scamType = ScamType.PinOrOtpRequest
                             )
                             Toast.makeText(
                                 this,
-                                "Unknown call active (quiet handle). Open the Keypad, *170#, or a MoMo app to trigger.",
+                                "Unknown call active (quiet handle). Reopen Phone (*170#), open a MoMo app, or trigger a USSD popup.",
                                 Toast.LENGTH_LONG
                             ).show()
                             moveTaskToBack(true)
@@ -1392,6 +1392,10 @@ class MainActivity : AppCompatActivity() {
             add(Manifest.permission.READ_PHONE_STATE)
             add(Manifest.permission.READ_CALL_LOG)
             add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
