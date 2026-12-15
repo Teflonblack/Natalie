@@ -519,6 +519,25 @@
                         app:strokeColor="@color/guard_border" />
 
                     <TextView
+                        android:id="@+id/tvCallRedirectionRoleStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="@string/role_redirection_missing"
+                        android:textColor="@color/guard_text_muted"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRequestCallRedirectionRole"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/role_redirection_button"
+                        android:textColor="@color/guard_primary"
+                        app:strokeColor="@color/guard_border" />
+
+                    <TextView
                         android:id="@+id/tvDialerRoleStatus"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

@@ -135,8 +135,8 @@
                 android:value="Real-time scam warning handle and banner over Phone and SMS apps" />
         </service>
 
-        <!-- Proposal 2 (Opt-In Research Prototype, OFF by default): detects mid-call Keypad tap,
-             *170#/STK USSD prompts, and MoMo app switches ONLY during/5m after an unknown call. -->
+        <!-- Proposal 2 (Opt-In Research Prototype, OFF by default): detects reopening the Phone app
+             (*170#), USSD/STK popups, and MoMo app switches ONLY during/5m after an unknown call. -->
         <service
             android:name=".GuardDecisionAccessibilityService"
             android:exported="true"
@@ -156,6 +156,18 @@
             android:permission="android.permission.BIND_SCREENING_SERVICE">
             <intent-filter>
                 <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
+        <!-- Proposal 1: learns the dialled number (call-redirection role, Android 10+) so Guard stays
+             invisible on outgoing calls to saved contacts. Never blocks, changes, or delays a call. -->
+        <service
+            android:name=".GuardCallRedirectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_CALL_REDIRECTION_SERVICE"
+            tools:targetApi="q">
+            <intent-filter>
+                <action android:name="android.telecom.CallRedirectionService" />
             </intent-filter>
         </service>
 

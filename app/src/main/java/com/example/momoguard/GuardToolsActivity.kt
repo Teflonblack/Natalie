@@ -392,7 +392,7 @@ class GuardToolsActivity : AppCompatActivity() {
         updatingPrototypeSwitches = false
 
         val monitorLabel = when {
-            accessibilityGranted -> "Keypad + USSD Shield ready"
+            accessibilityGranted -> getString(R.string.prototype_accessibility_ready)
             usageGranted -> getString(R.string.prototype_usage_access_ready)
             else -> getString(R.string.prototype_usage_access_needed)
         }

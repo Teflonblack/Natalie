@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvContactsPermission: TextView
     private lateinit var tvSmsRoleStatus: TextView
     private lateinit var tvCallScreeningRoleStatus: TextView
+    private lateinit var tvCallRedirectionRoleStatus: TextView
     private lateinit var tvDialerRoleStatus: TextView
     private lateinit var tvPhoneSummaryTitle: TextView
     private lateinit var tvPhoneSummaryBody: TextView
@@ -79,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStartMessage: MaterialButton
     private lateinit var btnRequestSmsRole: MaterialButton
     private lateinit var btnRequestCallScreeningRole: MaterialButton
+    private lateinit var btnRequestCallRedirectionRole: MaterialButton
     private lateinit var btnRequestDialerRole: MaterialButton
     private lateinit var btnInjectTestMessage: MaterialButton
     private lateinit var btnFillFraudTemplate: MaterialButton
@@ -162,6 +164,7 @@ class MainActivity : AppCompatActivity() {
         tvContactsPermission = findViewById(R.id.tvContactsPermission)
         tvSmsRoleStatus = findViewById(R.id.tvSmsRoleStatus)
         tvCallScreeningRoleStatus = findViewById(R.id.tvCallScreeningRoleStatus)
+        tvCallRedirectionRoleStatus = findViewById(R.id.tvCallRedirectionRoleStatus)
         tvDialerRoleStatus = findViewById(R.id.tvDialerRoleStatus)
         tvPhoneSummaryTitle = findViewById(R.id.tvPhoneSummaryTitle)
         tvPhoneSummaryBody = findViewById(R.id.tvPhoneSummaryBody)
@@ -183,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         btnStartMessage = findViewById(R.id.btnStartMessage)
         btnRequestSmsRole = findViewById(R.id.btnRequestSmsRole)
         btnRequestCallScreeningRole = findViewById(R.id.btnRequestCallScreeningRole)
+        btnRequestCallRedirectionRole = findViewById(R.id.btnRequestCallRedirectionRole)
         btnRequestDialerRole = findViewById(R.id.btnRequestDialerRole)
         btnInjectTestMessage = findViewById(R.id.btnInjectTestMessage)
         btnFillFraudTemplate = findViewById(R.id.btnFillFraudTemplate)
@@ -249,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnRequestSmsRole.setOnClickListener { requestSmsRole() }
         btnRequestCallScreeningRole.setOnClickListener { requestCallScreeningRole() }
+        btnRequestCallRedirectionRole.setOnClickListener { requestCallRedirectionRole() }
         btnRequestDialerRole.setOnClickListener { requestDialerRole() }
         btnFillFraudTemplate.setOnClickListener {
             etTestSender.setText("+233549998888")
@@ -408,7 +413,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (mode == "live") {
                         // Armed live demo: Guard stays a quiet edge handle on the unknown call
                         // and opens the Decision-Point card automatically ONLY when the user opens
-                        // the mid-call Keypad, a *170#/STK USSD prompt, the Dialer, or a MoMo app.
+                        // reopens the Phone app (*170#), gets a USSD/STK popup, or opens a MoMo app.
                         if (!DecisionPointMonitor.hasAnyMonitorPermission(this)) {
                             Toast.makeText(
                                 this,
@@ -1105,6 +1110,17 @@ class MainActivity : AppCompatActivity() {
         val smsHeld = isRoleHeld(RoleManager.ROLE_SMS)
         val screeningHeld = isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
         val dialerHeld = isRoleHeld(RoleManager.ROLE_DIALER)
+        val redirectionHeld = isRoleHeld(RoleManager.ROLE_CALL_REDIRECTION)
+
+        tvCallRedirectionRoleStatus.setText(
+            when {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> R.string.role_redirection_unsupported
+                redirectionHeld -> R.string.role_redirection_granted
+                else -> R.string.role_redirection_missing
+            }
+        )
+        btnRequestCallRedirectionRole.isEnabled = !redirectionHeld && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        btnRequestCallRedirectionRole.alpha = if (btnRequestCallRedirectionRole.isEnabled) 1f else 0.55f
 
         tvSmsRoleStatus.text = if (smsHeld) {
             "Messaging role granted. Android can now deliver live SMS traffic directly into MoMoGuard."
@@ -1147,6 +1163,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
         requestRole(RoleManager.ROLE_CALL_SCREENING, "Android will ask you to enable live call screening for this app.")
+    }
+
+    private fun requestCallRedirectionRole() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Toast.makeText(this, R.string.role_redirection_unsupported, Toast.LENGTH_SHORT).show()
+            return
+        }
+        requestRole(RoleManager.ROLE_CALL_REDIRECTION, getString(R.string.role_redirection_toast))
     }
 
     private fun requestDialerRole() {

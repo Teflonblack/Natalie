@@ -95,6 +95,43 @@ object CallHistoryRepository {
             context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage == context.packageName
     }
 
+    /** Newest system call-log row id, or -1 if the call log cannot be read. */
+    fun latestCallLogId(context: Context): Long {
+        if (!hasCallLogAccess(context)) return -1L
+        return runCatching {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls._ID),
+                null,
+                null,
+                "${CallLog.Calls._ID} DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
+    /**
+     * Numbers of call-log rows added after [afterId]. Android writes a call's row when that call
+     * ends, so a new row for a number means that call is over (declined, missed, or hung up).
+     */
+    fun numbersLoggedAfter(context: Context, afterId: Long): List<String> {
+        if (afterId < 0L || !hasCallLogAccess(context)) return emptyList()
+        return runCatching {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER),
+                "${CallLog.Calls._ID} > ?",
+                arrayOf(afterId.toString()),
+                "${CallLog.Calls._ID} DESC"
+            )?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(cursor.getString(0).orEmpty())
+                }
+            }.orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
     private fun loadSystemCallLog(context: Context, limit: Int): List<RecentCallEntry> {
         val projection = arrayOf(
             CallLog.Calls._ID,

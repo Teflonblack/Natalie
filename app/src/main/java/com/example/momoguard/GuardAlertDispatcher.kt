@@ -104,7 +104,8 @@ object GuardAlertDispatcher {
     fun dispatchCallPatternAlert(
         context: Context,
         number: String,
-        pattern: CrossChannelPattern
+        pattern: CrossChannelPattern,
+        isCallWaiting: Boolean = false
     ) {
         ensureChannels(context)
         val scamType = pattern.scamType.takeIf { it != ScamType.None } ?: ScamType.GeneralScam
@@ -152,6 +153,7 @@ object GuardAlertDispatcher {
                 title = pattern.title,
                 detail = pattern.detail,
                 showBanner = isDanger,
+                isCallWaiting = isCallWaiting,
                 scamType = scamType
             )
         } else {

@@ -9,12 +9,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.ColorStateList
+import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.CallLog
 import android.provider.Settings
 import android.telecom.Call
 import android.view.ContextThemeWrapper
@@ -33,6 +37,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import com.google.android.material.button.MaterialButton
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
@@ -78,6 +84,16 @@ class GuardOverlayService : Service() {
     private var callSessionActive: Boolean = false
     private var callWasRiskyOrUnknown: Boolean = false
 
+    // Overlay mode: watches the system call log to learn when the second call ends (declined,
+    // missed, or hung up), since PHONE_STATE broadcasts cannot tell answered from declined.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val callLogExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var callLogBaselineId: Long = -1L
+    private var callLogObserver: ContentObserver? = null
+
+    /** True when the first call is a hidden saved-contact call shown only as a placeholder. */
+    private var primaryIsHiddenSavedContact: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WindowManager::class.java)
@@ -117,20 +133,19 @@ class GuardOverlayService : Service() {
 
             ACTION_SAVED_CONTACT_SILENT -> {
                 // Proposal 1: Saved contact confirmed — tear down any premature handle/monitor
-                // so the call stays 100% invisible.
-                decisionPointMonitor.stop()
-                isDecisionPointWindowActive = false
-                callSessionActive = false
-                callWasRiskyOrUnknown = false
-                isCallActive = false
-                hasWaitingCall = false
-                isSilentSavedContactCall = true
-                removeHandle()
-                removeSidebarHost()
-                if (!bannerIsCallWaiting) {
-                    removeBanner()
+                // so the call stays 100% invisible. Never tear down Guard for a different call that
+                // is already in progress (a saved contact ringing in as call waiting).
+                val savedNumber = intent.getStringExtra(EXTRA_NUMBER).orEmpty()
+                if (!CallWaitingPolicy.shouldSilenceForSavedContact(
+                        isWaitingCall = false,
+                        overlayCallActive = callSessionActive,
+                        activeNumber = primaryCallSnapshot.number,
+                        incomingNumber = savedNumber
+                    )
+                ) {
+                    return START_NOT_STICKY
                 }
-                stopIfNothingActive()
+                returnToSilentSavedContactCall()
                 return START_NOT_STICKY
             }
 
@@ -175,6 +190,18 @@ class GuardOverlayService : Service() {
                 if (bannerIsCallWaiting) {
                     removeBanner()
                 }
+                // Overlay mode cannot tell if the waiting call was answered or declined, so keep it
+                // as a "Second call" and leave the handle at the highest risk until all calls end.
+                val waiting = secondaryCallSnapshot
+                if (callSessionActive && waiting != null && waiting.state == Call.STATE_RINGING) {
+                    secondaryCallSnapshot = CallWaitingPolicy.afterWaitingResolved(waiting)
+                    sidebarController?.updateCalls(
+                        primary = primaryCallSnapshot,
+                        secondary = secondaryCallSnapshot
+                    )
+                    // A declined or missed waiting call is logged immediately: drop its tab if so.
+                    checkCallLogForEndedCalls()
+                }
                 if (!callSessionActive) {
                     stopIfNothingActive()
                 }
@@ -218,9 +245,14 @@ class GuardOverlayService : Service() {
                 val openSidebar = intent.getBooleanExtra(EXTRA_OPEN_SIDEBAR, false)
                 val forceCallWaiting = intent.getBooleanExtra(EXTRA_IS_CALL_WAITING, false)
 
-                val incomingIsDifferentNumber = primaryCallSnapshot.number.isNotBlank() &&
-                    PhoneDirectory.normalizeAddress(primaryCallSnapshot.number) != PhoneDirectory.normalizeAddress(number)
-                val isCallWaiting = forceCallWaiting || (callSessionActive && incomingIsDifferentNumber)
+                val overlayWasActive = callSessionActive
+                val wasSilentSavedContactCall = isSilentSavedContactCall
+                val isCallWaiting = CallWaitingPolicy.isIncomingWaitingCall(
+                    forcedWaiting = forceCallWaiting,
+                    overlayCallActive = overlayWasActive,
+                    activeNumber = primaryCallSnapshot.number,
+                    incomingNumber = number
+                )
 
                 val incomingSnapshot = CallUiSnapshot(
                     displayName = displayName,
@@ -258,12 +290,25 @@ class GuardOverlayService : Service() {
                 }
 
                 if (isCallWaiting) {
+                    if (!overlayWasActive) {
+                        // Guard was hidden for the first call (saved contact) or had no details for it:
+                        // keep a placeholder so the sidebar shows both calls.
+                        primaryCallSnapshot = if (wasSilentSavedContactCall) {
+                            savedContactCallSnapshot()
+                        } else {
+                            defaultCallSnapshot()
+                        }
+                        primaryIsHiddenSavedContact = wasSilentSavedContactCall
+                    }
                     secondaryCallSnapshot = incomingSnapshot
                     hasWaitingCall = true
+                    startWatchingCallLog()
                 } else {
                     primaryCallSnapshot = incomingSnapshot
+                    primaryIsHiddenSavedContact = false
                     secondaryCallSnapshot = null
                     hasWaitingCall = false
+                    stopWatchingCallLog()
                 }
 
                 ensureHandleAttached()
@@ -380,6 +425,8 @@ class GuardOverlayService : Service() {
         isDecisionPointWindowActive = false
         twiAudioPlayer.release()
         clearCallState()
+        mainHandler.removeCallbacksAndMessages(null)
+        callLogExecutor.shutdownNow()
         removeBanner()
         removeDecisionPointCard()
         removeSidebarHost()
@@ -394,6 +441,105 @@ class GuardOverlayService : Service() {
         hasWaitingCall = false
         isSilentSavedContactCall = false
         secondaryCallSnapshot = null
+        primaryIsHiddenSavedContact = false
+        stopWatchingCallLog()
+    }
+
+    /** Proposal 1: Guard goes fully invisible for a saved-contact call (no handle, sidebar, or monitor). */
+    private fun returnToSilentSavedContactCall() {
+        decisionPointMonitor.stop()
+        isDecisionPointWindowActive = false
+        callSessionActive = false
+        callWasRiskyOrUnknown = false
+        isCallActive = false
+        hasWaitingCall = false
+        isSilentSavedContactCall = true
+        primaryIsHiddenSavedContact = false
+        secondaryCallSnapshot = null
+        stopWatchingCallLog()
+        removeHandle()
+        removeSidebarHost()
+        if (!bannerIsCallWaiting) {
+            removeBanner()
+        }
+        stopIfNothingActive()
+    }
+
+    /** Starts watching the call log for the end of the waiting call (no-op without call-log access). */
+    private fun startWatchingCallLog() {
+        if (callLogObserver != null || !CallHistoryRepository.hasCallLogAccess(applicationContext)) return
+        val observer = object : ContentObserver(mainHandler) {
+            override fun onChange(selfChange: Boolean) {
+                checkCallLogForEndedCalls()
+            }
+        }
+        callLogObserver = observer
+        runCatching {
+            contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, observer)
+        }
+        runCatching {
+            callLogExecutor.execute {
+                val baseline = CallHistoryRepository.latestCallLogId(applicationContext)
+                mainHandler.post {
+                    // Only keep the baseline if we are still watching this call.
+                    if (callLogObserver === observer) callLogBaselineId = baseline
+                }
+            }
+        }
+    }
+
+    private fun stopWatchingCallLog() {
+        callLogObserver?.let { runCatching { contentResolver.unregisterContentObserver(it) } }
+        callLogObserver = null
+        callLogBaselineId = -1L
+    }
+
+    private fun checkCallLogForEndedCalls() {
+        val baseline = callLogBaselineId
+        if (baseline < 0L || secondaryCallSnapshot == null) return
+        runCatching {
+            callLogExecutor.execute {
+                val loggedNumbers = CallHistoryRepository.numbersLoggedAfter(applicationContext, baseline)
+                if (loggedNumbers.isNotEmpty()) {
+                    mainHandler.post { applyEndedCalls(loggedNumbers) }
+                }
+            }
+        }
+    }
+
+    /** Removes whichever of the two calls the call log shows has ended. */
+    private fun applyEndedCalls(loggedNumbers: List<String>) {
+        val second = secondaryCallSnapshot ?: return
+        if (!callSessionActive || second.state == Call.STATE_DISCONNECTED) return
+        val secondEnded = CallWaitingPolicy.hasCallEnded(second.number, loggedNumbers)
+        val firstEnded = CallWaitingPolicy.hasCallEnded(primaryCallSnapshot.number, loggedNumbers)
+        when {
+            // Both ended: the IDLE broadcast tears everything down.
+            secondEnded && firstEnded -> return
+            secondEnded -> Unit
+            firstEnded -> primaryCallSnapshot = CallWaitingPolicy.promoteToCurrentCall(second)
+            else -> return
+        }
+        if (bannerIsCallWaiting) removeBanner()
+
+        if (secondEnded && primaryIsHiddenSavedContact) {
+            // Only the hidden saved-contact call is left: Guard goes invisible again (Proposal 1).
+            returnToSilentSavedContactCall()
+            return
+        }
+
+        secondaryCallSnapshot = null
+        hasWaitingCall = false
+        primaryIsHiddenSavedContact = false
+        stopWatchingCallLog()
+
+        val sidebar = sidebarController
+        if (sidebar != null) {
+            // The sidebar recomputes the handle colour (including any ticked red flags).
+            sidebar.updateCalls(primary = primaryCallSnapshot, secondary = null)
+        } else {
+            updateHandleTone(primaryCallSnapshot.warningLabel)
+        }
     }
 
     private fun effectiveActiveScamType(): ScamType {
@@ -933,6 +1079,15 @@ class GuardOverlayService : Service() {
         return runCatching { RiskLabel.valueOf(raw.orEmpty()) }.getOrDefault(fallback)
     }
 
+    private fun savedContactCallSnapshot(): CallUiSnapshot = defaultCallSnapshot().copy(
+        displayName = "Saved contact",
+        knownContact = true,
+        warningTitle = "Saved contact",
+        warningDetail = "Your current call is with a saved contact.",
+        warningLabel = RiskLabel.Safe,
+        riskScore = 10
+    )
+
     private fun defaultCallSnapshot(): CallUiSnapshot = CallUiSnapshot(
         displayName = "Active call",
         number = "",
@@ -1005,7 +1160,10 @@ class GuardOverlayService : Service() {
             context: Context,
             stage: DecisionPointMonitor.DecisionStage
         ) {
-            if (!isDecisionPointWindowActive || !canDrawOverlays(context)) return
+            // Also pass events through during any Guard-visible call: if the detector connected after
+            // the call started (enabled mid-call, or rebound after an app update), the service arms the
+            // monitor here, but only when that call is unknown/risky (never for saved contacts).
+            if (!(isDecisionPointWindowActive || isCallActive) || !canDrawOverlays(context)) return
             val intent = Intent(context, GuardOverlayService::class.java).apply {
                 action = ACTION_DECISION_POINT_STAGE
                 putExtra(EXTRA_DECISION_STAGE, stage.name)
@@ -1024,14 +1182,23 @@ class GuardOverlayService : Service() {
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        fun noteSavedContactCallStarted(context: Context? = null) {
-            isSilentSavedContactCall = true
-            if (context != null && isCallActive) {
-                val intent = Intent(context, GuardOverlayService::class.java).apply {
-                    action = ACTION_SAVED_CONTACT_SILENT
-                }
-                runCatching { context.startService(intent) }
+        /**
+         * Proposal 1: a saved contact is calling, so Guard stays invisible for that call. If the
+         * saved contact is ringing in behind another call (call waiting), do nothing: Guard keeps
+         * protecting the call already in progress.
+         */
+        fun noteSavedContactCallStarted(context: Context, number: String, isCallWaiting: Boolean) {
+            if (isCallWaiting) return
+            if (!isCallActive) {
+                isSilentSavedContactCall = true
+                return
             }
+            // Overlay already up: the service checks whether it belongs to this same call.
+            val intent = Intent(context, GuardOverlayService::class.java).apply {
+                action = ACTION_SAVED_CONTACT_SILENT
+                putExtra(EXTRA_NUMBER, number)
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun showCallAlert(

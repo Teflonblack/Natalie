@@ -10,6 +10,7 @@ import android.telecom.CallEndpoint
 import android.telecom.CallEndpointException
 import android.telecom.InCallService
 import android.telecom.VideoProfile
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 
 data class AudioRouteOption(
@@ -75,6 +76,22 @@ data class CallUiSnapshot(
     val scamType: ScamType = ScamType.None
 )
 
+/** PHONE_STATE broadcast states, decoupled from TelephonyManager strings so policy is unit-testable. */
+enum class PhoneCallState {
+    Idle,
+    Ringing,
+    Offhook;
+
+    companion object {
+        fun fromExtra(extraState: String?): PhoneCallState? = when (extraState) {
+            TelephonyManager.EXTRA_STATE_IDLE -> Idle
+            TelephonyManager.EXTRA_STATE_RINGING -> Ringing
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> Offhook
+            else -> null
+        }
+    }
+}
+
 /**
  * Pure multi-call risk & priority rules, kept separate from Android Telecom so they are unit-tested.
  */
@@ -114,6 +131,105 @@ object CallWaitingPolicy {
     fun pickHeldIndex(states: List<Int>, primaryIndex: Int): Int {
         return states.indices.firstOrNull { it != primaryIndex && states[it] == Call.STATE_HOLDING } ?: -1
     }
+
+    // --- Overlay mode (MoMoGuard is NOT the default dialer; only PHONE_STATE broadcasts are visible) ---
+
+    /**
+     * True when a RINGING broadcast is a second call ringing behind a call already in progress.
+     * Android reports call waiting as OFFHOOK -> RINGING. With READ_CALL_LOG it sends two RINGING
+     * broadcasts per call (first without, then with the number), so a RINGING -> RINGING repeat
+     * keeps the waiting status of the first one.
+     */
+    fun isWaitingRing(previousState: PhoneCallState, previousRingWasWaiting: Boolean): Boolean {
+        return when (previousState) {
+            PhoneCallState.Offhook -> true
+            PhoneCallState.Ringing -> previousRingWasWaiting
+            PhoneCallState.Idle -> false
+        }
+    }
+
+    /**
+     * Whether the overlay should show an incoming call as a waiting (second) call rather than
+     * replacing the call it is already guarding.
+     */
+    fun isIncomingWaitingCall(
+        forcedWaiting: Boolean,
+        overlayCallActive: Boolean,
+        activeNumber: String,
+        incomingNumber: String
+    ): Boolean {
+        if (forcedWaiting) return true
+        if (!overlayCallActive || activeNumber.isBlank()) return false
+        return PhoneDirectory.normalizeAddress(activeNumber) != PhoneDirectory.normalizeAddress(incomingNumber)
+    }
+
+    /**
+     * Proposal 1: whether a saved-contact call may hide Guard. A saved contact ringing in as a
+     * second call must never hide Guard, because the call already in progress may be a scam.
+     * If the overlay is already up for this same call (a premature generic handle), hide it.
+     */
+    fun shouldSilenceForSavedContact(
+        isWaitingCall: Boolean,
+        overlayCallActive: Boolean,
+        activeNumber: String,
+        incomingNumber: String
+    ): Boolean {
+        if (isWaitingCall) return false
+        if (!overlayCallActive) return true
+        return activeNumber.isBlank() ||
+            PhoneDirectory.normalizeAddress(activeNumber) == PhoneDirectory.normalizeAddress(incomingNumber)
+    }
+
+    /**
+     * After a waiting call stops ringing, PHONE_STATE cannot tell whether it was answered or
+     * declined. Keep it as a "Second call" (never drop it or downgrade its risk) until all calls end.
+     */
+    fun afterWaitingResolved(waiting: CallUiSnapshot): CallUiSnapshot {
+        return waiting.copy(
+            stateLabel = SECOND_CALL_LABEL,
+            state = Call.STATE_ACTIVE,
+            canAnswer = false,
+            canDecline = false,
+            canEnd = false
+        )
+    }
+
+    /**
+     * Loose phone-number match for call-log rows: compares the last 9 digits so `+233 24 123 4567`
+     * and `0241234567` match. Withheld numbers (no digits, or Android's negative placeholders such
+     * as "-2") never match, so a withheld call is never treated as ended by mistake.
+     */
+    fun isSamePhoneNumber(a: String, b: String): Boolean {
+        val da = phoneDigits(a)
+        val db = phoneDigits(b)
+        if (da.isEmpty() || db.isEmpty()) return false
+        if (da.length >= 9 && db.length >= 9) return da.takeLast(9) == db.takeLast(9)
+        return da == db
+    }
+
+    /** A tracked call has ended if a call-log row for its number was written after it started ringing. */
+    fun hasCallEnded(callNumber: String, newlyLoggedNumbers: List<String>): Boolean {
+        return newlyLoggedNumbers.any { isSamePhoneNumber(it, callNumber) }
+    }
+
+    /** The first call ended while the second continues: the second call becomes the current call. */
+    fun promoteToCurrentCall(second: CallUiSnapshot): CallUiSnapshot {
+        return second.copy(
+            stateLabel = "On call",
+            state = Call.STATE_ACTIVE,
+            canAnswer = false,
+            canDecline = false,
+            canEnd = true
+        )
+    }
+
+    private fun phoneDigits(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("-")) return ""
+        return trimmed.filter { it.isDigit() }
+    }
+
+    const val SECOND_CALL_LABEL = "Second call"
 }
 
 object DialerCallManager {

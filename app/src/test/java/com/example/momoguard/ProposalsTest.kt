@@ -137,6 +137,21 @@ class ProposalsTest {
                 "android.widget.PopupWindow"
             )
         )
+        // Reopening Google Phone from the launcher during a call (class captured on the emulator).
+        assertEquals(
+            DecisionPointMonitor.DecisionStage.Dialer,
+            DecisionPointMonitor.classifyDecisionTarget(
+                "com.google.android.dialer",
+                "com.google.android.dialer.extensions.GoogleDialtactsActivity"
+            )
+        )
+        // The live in-call screen itself must stay silent.
+        assertNull(
+            DecisionPointMonitor.classifyDecisionTarget(
+                "com.google.android.dialer",
+                "com.android.incallui.InCallActivity"
+            )
+        )
     }
 
     // --- Proposal 3: Clean Text + Name the Local Scam Type ---

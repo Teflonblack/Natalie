@@ -107,12 +107,18 @@
     <string name="prototype_fatigue_title">Pilot A/B: Show Safe confirmation on saved contacts</string>
     <string name="prototype_fatigue_desc">Off by default (Proposal 1): Guard stays invisible on saved-contact calls to fight warning fatigue. Turn on only during pilot drills to compare reassurance.</string>
     <string name="prototype_dp_preview">Preview Decision-Point card</string>
-    <string name="prototype_grant_usage">Grant Usage Access</string>
+    <string name="prototype_grant_usage">Turn on detector in Accessibility</string>
     <string name="prototype_grant_endcall">Allow One-Tap Hang-Up</string>
     <string name="prototype_usage_access_ready">Usage Access ready</string>
-    <string name="prototype_usage_access_needed">Usage Access off</string>
+    <string name="prototype_usage_access_needed">Detector off: turn on MoMoGuard in Accessibility</string>
+    <string name="prototype_accessibility_ready">Phone, USSD &amp; MoMo detector ready</string>
     <string name="prototype_end_call_ready">One-Tap Hang-Up ready</string>
     <string name="prototype_end_call_needed">Dialer fallback active</string>
+    <string name="role_redirection_button">Stay quiet on calls I make</string>
+    <string name="role_redirection_missing">Outgoing call check is off. Guard shows its handle on every call you make, even to saved contacts. Android 10+ can let MoMoGuard see the number you dial (it never blocks or changes calls).</string>
+    <string name="role_redirection_granted">Outgoing call check is on. Guard stays invisible when you call saved contacts or network short codes like 100.</string>
+    <string name="role_redirection_unsupported">Outgoing call check needs Android 10 or newer.</string>
+    <string name="role_redirection_toast">Android will ask you to let MoMoGuard check the numbers you call.</string>
     <string name="accessibility_decision_point_label">MoMoGuard Decision-Point Shield (Research)</string>
     <string name="accessibility_decision_point_desc">Optional research prototype: active ONLY during an unknown call (and 5 min after) to warn when you reopen the Phone app for USSD (*170#), open a MoMo app, or receive a USSD/STK popup. Cannot read screen text, PINs, or other apps.</string>
 </resources>

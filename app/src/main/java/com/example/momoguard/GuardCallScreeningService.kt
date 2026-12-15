@@ -28,6 +28,8 @@ class GuardCallScreeningService : CallScreeningService() {
             val pattern = GuardPatternDetector.patternForIncomingCall(applicationContext, canonicalNumber, timestamp)
 
             if (!isDefaultDialer) {
+                // Screening runs before the RINGING broadcast, so an OFFHOOK state means call waiting.
+                val isCallWaiting = PhoneStateReceiver.isAnotherCallInProgress(applicationContext)
                 val effectiveLabel = pattern?.severity ?: if (knownContact) RiskLabel.Safe else RiskLabel.Watch
                 val tier = WarningFatiguePolicy.decideCallUi(
                     label = effectiveLabel,
@@ -38,11 +40,11 @@ class GuardCallScreeningService : CallScreeningService() {
                 when {
                     // Proposal 1: Safe / saved contact stays completely invisible by default.
                     tier == WarningFatiguePolicy.CallUiTier.Invisible -> {
-                        GuardOverlayService.noteSavedContactCallStarted(applicationContext)
+                        GuardOverlayService.noteSavedContactCallStarted(applicationContext, canonicalNumber, isCallWaiting)
                     }
                     // High-confidence Danger: interrupting alert varied by local scam type.
                     tier == WarningFatiguePolicy.CallUiTier.InterruptingAlert && pattern != null -> {
-                        GuardAlertDispatcher.dispatchCallPatternAlert(applicationContext, canonicalNumber, pattern)
+                        GuardAlertDispatcher.dispatchCallPatternAlert(applicationContext, canonicalNumber, pattern, isCallWaiting)
                     }
                     // Unknown / Watch (or pilot Safe comparison): quiet right-edge handle only, no banner.
                     GuardOverlayService.canDrawOverlays(applicationContext) -> {
@@ -60,6 +62,7 @@ class GuardCallScreeningService : CallScreeningService() {
                                 "Not in your contacts. Tap the Guard handle if they ask for a PIN, code, or reversal."
                             },
                             showBanner = false,
+                            isCallWaiting = isCallWaiting,
                             scamType = pattern?.scamType ?: ScamType.None
                         )
                     }
