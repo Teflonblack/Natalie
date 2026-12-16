@@ -4,6 +4,8 @@
 **Date:** December 2026  
 **Repository:** `Natalie` (`com.example.momoguard`)
 
+> **Note (16 Dec 2026):** this log reflects the 9–10 Dec state. Some items have since changed: unit tests are now 43, the TinyBERT retrain is done with our own pipeline, and call waiting and outgoing-call invisibility have been hardened. For the current status, known issues and way forward, see the [README](../README.md#current-stage).
+
 ---
 
 ## 1. Progress Over the Past Week (Mapped to Slides 3–7)
